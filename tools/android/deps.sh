@@ -2,12 +2,12 @@
 # Fetches and builds the Android dependencies into .local-deps/ (gitignored):
 #   gl4es (desktop GL 2.1 over GLES2, static libGL.a)   .local-deps/src/gl4es  -> .local-deps/build/gl4es (and gl4es-linux)
 #   SDL2 2.32.10 (libSDL2.so and its Java glue)          .local-deps/src/SDL2   -> .local-deps/build/SDL2
-# LuaJIT is built by tools/build_all.py for the target. Needs the NDK at .local-deps/ndk (a symlink).
+# LuaJIT is built by tools/build_all.py for the target. Uses ANDROID_NDK_HOME when set, else .local-deps/ndk.
 #   tools/android/deps.sh [--clean]
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 DEPS=$PWD/.local-deps
-NDK=$DEPS/ndk
+NDK=${ANDROID_NDK_HOME:-$DEPS/ndk}
 API=29
 GL4ES_REV=bc4314d8369f169d3fa81c5ed1b46b3dba4e74a5   # 2026-10-30
 SDL2_TAG=release-2.32.10
