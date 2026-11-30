@@ -149,41 +149,144 @@ So the game and saves can live in shared storage, where you copy them over USB a
 
 ## Building from source
 
-On a Linux x86_64 PC (tested on Ubuntu 24.04):
+Builds run on a Linux x86_64 host and produce Android `arm64-v8a` APKs. Windows is supported through WSL2 and
+Ubuntu 24.04; a native Windows compiler/build environment is not supported. The first public APK build compiles the
+on-device LLVM toolchain and can take about an hour and 10 GB of free space.
+
+### Linux
 
 ```sh
-sudo apt install git clang lld cmake ninja-build make innoextract openjdk-17-jdk libsdl2-dev libgles-dev libegl-dev
-curl -LsSf https://astral.sh/uv/install.sh | sh        # uv runs the build scripts
-sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865"
+sudo apt-get update
+sudo apt-get install -y build-essential clang lld cmake ninja-build make rsync git curl unzip zip \
+  openjdk-17-jdk libsdl2-dev libgles-dev libegl-dev innoextract python3 python3-pip python3-venv file
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
 
-git clone --recursive https://github.com/zhouwuqi/noitadroid
+git clone https://github.com/Lucasggh/noitadroid.git
 cd noitadroid
+```
+
+Download Google's **Linux Android command-line tools** from the
+[Android Studio downloads page](https://developer.android.com/studio#command-line-tools-only), save the ZIP as
+`$HOME/Downloads/commandlinetools-linux.zip`, and install it into the required `cmdline-tools/latest/` directory:
+
+```sh
+tmp_dir=$(mktemp -d)
+unzip "$HOME/Downloads/commandlinetools-linux.zip" -d "$tmp_dir"
+mkdir -p "$HOME/Android/Sdk/cmdline-tools/latest"
+cp -a "$tmp_dir/cmdline-tools/." "$HOME/Android/Sdk/cmdline-tools/latest/"
+rm -rf "$tmp_dir"
+
+export ANDROID_HOME="$HOME/Android/Sdk"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --install \
+  "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865"
 mkdir -p .local-deps
 ln -s "$ANDROID_HOME/ndk/29.0.14206865" .local-deps/ndk
 echo "sdk.dir=$ANDROID_HOME" > android/local.properties
-tools/android/deps.sh                         # gl4es and SDL2 for Android, into .local-deps
+tools/android/deps.sh
 ```
 
-**The APK** (no game needed):
+`deps.sh` builds SDL2 and gl4es. The build scripts initialize the LuaJIT submodule when needed.
+
+**Public APK** (no game needed):
 
 ```sh
-uv run tools/android/build_toolchain.py       # the on-device toolchain: LLVM takes about an hour and 10 GB
-uv run tools/android/build_app.py --release   # build/android-app/noitadroid-<version>.apk
+uv run tools/android/build_toolchain.py
+uv run tools/android/build_app.py --release
 ```
 
-A release build is signed with the key named in `.local-deps/keys/release.properties` when there is one, else with
-the debug key.
+The APK is written to `build/android-app/`. A release build uses the key configured in
+`.local-deps/keys/release.properties`, when present; otherwise it is signed with the debug key.
 
-**A development build with the game inside**, built on the PC from your own game, for your own device only:
+**Development APK with the game compiled on the PC** (private use only):
 
 ```sh
 innoextract --gog -d .local-deps/noita-gog "setup_noita_20250125-1640_(79502).exe"
 export NOITA_DIR=$PWD/.local-deps/noita-gog
-tools/android/setup_fmod.sh path/to/fmodstudioapi20123android.tar.gz   # optional: sound
-for m in noita msvcp120; do uv run tools/discover.py $m; done   # once
-uv run tools/build_all.py                     # recompiles the game to C (and builds the Linux version)
-uv run tools/android/build_game.py            # build/android/noitadroid.apk: don't share it
+tools/android/setup_fmod.sh path/to/fmodstudioapi20123android.tar.gz  # optional: sound
+for m in noita msvcp120; do uv run tools/discover.py "$m"; done
+uv run tools/build_all.py
+uv run tools/android/build_game.py
 ```
+
+A development APK includes code generated from your copy of Noita. Do not share it.
+
+### Windows 10/11 with WSL2 and Ubuntu 24.04
+
+The PowerShell scripts are Windows entry points; all Linux tools and Android compilation run inside WSL2. Do not use
+the Windows Android SDK or attempt to build natively in PowerShell/CMD.
+
+1. **Install WSL2 and Ubuntu 24.04.** Open PowerShell and run:
+
+   ```powershell
+   wsl --install -d Ubuntu-24.04
+   ```
+
+   Restart Windows if prompted, launch Ubuntu from the Start menu, and finish creating its Linux user.
+2. **Install the Linux Android command-line tools in Ubuntu.** Follow the Linux download/extraction steps above from
+   an Ubuntu terminal. This must create
+   `$HOME/Android/Sdk/cmdline-tools/latest/bin/sdkmanager` inside WSL. Do not point WSL at a Windows SDK or install
+   the Windows command-line tools.
+3. **Check out the repository on Windows**, then open PowerShell in its root directory. For example:
+
+   ```powershell
+   git clone https://github.com/Lucasggh/noitadroid.git
+   cd noitadroid
+   ```
+
+4. **Prepare the WSL build environment.** This installs the Ubuntu build packages and `uv`, accepts Android SDK
+   licenses interactively, installs platform-tools/API 36/Build Tools 36.0.0/NDK 29.0.14206865, and writes
+   `android/local.properties`:
+
+   ```powershell
+   .\tools\windows\setup.ps1
+   ```
+
+5. **Build the public APK** (does not include Noita):
+
+   ```powershell
+   .\tools\windows\build.ps1 -Mode Public -Release
+   ```
+
+   The wrapper initializes LuaJIT if needed, builds SDL2/gl4es and the on-device toolchain, builds the APK, checks
+   its ZIP and native ELF `arm64-v8a` libraries, and copies the APK and a timestamped log to `build\windows\`.
+   The LLVM toolchain step is resource-intensive on the first run; subsequent builds reuse its outputs.
+
+To make a development APK from an **installed** GOG Noita `20250125-1640` folder instead, pass the folder containing
+`noita.exe`, `msvcp120.dll`, and `data\data.wak`:
+
+```powershell
+.\tools\windows\build.ps1 -Mode Game -NoitaDirectory "C:\Games\Noita"
+```
+
+The script checks the game build before compiling it. This development APK contains game code and must not be shared.
+`-OutputDirectory "C:\builds\noitadroid"` changes the output/log directory; `-Distro` selects a different installed
+WSL distribution. `-Release` applies only to public APKs.
+
+#### Run the same workflow directly from Ubuntu/WSL
+
+If you prefer to work entirely in the Ubuntu terminal, install the same Linux command-line tools in WSL, then clone and
+build from the Linux filesystem:
+
+```sh
+git clone https://github.com/Lucasggh/noitadroid.git
+cd noitadroid
+bash tools/windows/setup.sh
+bash tools/windows/build.sh --mode public --output "$PWD/build/windows" --release
+```
+
+For a private development build, point `--noita-dir` to your installed GOG game. A Windows drive is available in WSL
+under `/mnt/`, for example:
+
+```sh
+bash tools/windows/build.sh --mode game --noita-dir "/mnt/c/Games/Noita" --output "$PWD/build/windows"
+```
+
+The setup script installs Ubuntu dependencies and SDK packages, but the Linux command-line tools must already be
+installed. Build logs and copied APKs are in the selected output directory. You can rerun the build commands safely:
+intermediate outputs are reused rather than deleted.
 
 More:
 - [docs/ANDROID.zh.md](docs/ANDROID.zh.md) has the port's notes: its design, the build on the device, and device
