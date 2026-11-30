@@ -66,7 +66,8 @@ flowchart TD
    nativa.
 2. Se necessário, o app localiza e extrai o instalador GOG com `libnd_innoextract.so`. `BuildService` é um serviço em
    primeiro plano, usa wake lock, verifica espaço, registra o progresso e grava o log em
-   `/sdcard/noitadroid/build.log` (com fallback no diretório privado do app).
+   `/sdcard/noitadroid/build.log` (com fallback no diretório privado do app). O log inclui memória disponível,
+   PID/duração dos subprocessos e a última etapa/progresso quando um subprocesso falha.
 3. O serviço extrai `toolchain.zip` e `kit.zip` para o armazenamento privado, e inicia `libnd_python.so` com
    `tools/android/device_build.py`. A biblioteca final e seus metadados ficam em `files/game/`. O build conserva o
    trabalho incompleto para retomada e remove o diretório de trabalho depois de sucesso.
@@ -237,10 +238,10 @@ intermediárias são mantidas para retomada; são limpas após build bem-sucedid
 6. **Build reproduzível não equivale a teste no dispositivo.** `build_tests.sh`, `build_smoke.sh` e
    `device_check.sh` cobrem runtime, SDL/GLES e jogo, mas testes completos requerem dispositivo Android e/ou arquivos
    GOG/FMOD.
-7. **Diagnóstico existente.** Scripts Python usam subprocessos com código de saída verificado em etapas relevantes;
-   `device_build.py` registra traceback e emite etapa/mensagem `ND-ERROR`. `BuildService` grava saída e código de saída
-   no log e mostra erro na UI/notificação. Scripts shell usam `set -e` e alguns mantêm logs próprios. Não há evidência
-   no checkout fornecido para apontar uma causa única de falhas de build em aparelhos específicos.
+7. **Diagnóstico de build no dispositivo.** `device_build.py` registra traceback e emite etapa/mensagem `ND-ERROR`.
+   Com um worker, `ForkPool.imap_unordered` executa inline e entrega cada bloco assim que termina, evitando acumular
+   e serializar de uma vez os grandes fatos de `regsum` em um processo filho. `BuildService` registra memória,
+   subprocesso, progresso final e código de saída; um `SIGKILL` fica sinalizado como possível pressão de memória.
 
 ## Pontos de atenção para alterações futuras
 
