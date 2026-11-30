@@ -13,6 +13,7 @@ import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.os.StatFs;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.File;
@@ -217,13 +218,15 @@ public class BuildService extends Service {
         // A compile takes up to 400 MB; a lift worker about 600 MB besides the 3 GB they share.
         int jobs = (int) Math.max(1, Math.min(cores, (freeMb - 1000) / 450));
         int liftJobs = (int) Math.max(1, Math.min(6, (freeMb - 3000) / 600));
-        log.println("free memory " + freeMb + " MB, " + cores + " cores: " + jobs + " compiles, " + liftJobs
-                + " lift workers");
+        log.println("memory available " + freeMb + " MB / " + (mem.totalMem >> 20) + " MB, low-memory threshold "
+                + (mem.threshold >> 20) + " MB, low-memory=" + mem.lowMemory + "; " + cores + " cores: " + jobs
+                + " compiles, " + liftJobs + " lift workers");
         File out = NativeBuild.gameLib(this);
         List<String> cmd = Arrays.asList(lib + "/libnd_python.so", "-u", work + "/tools/android/device_build.py",
                 "--game", game.getPath(), "--out", out.getPath(), "--jobs", String.valueOf(jobs),
                 "--lift-jobs", String.valueOf(liftJobs));
         String[] error = {null};
+        String[] lastProgress = {"not started"};
         int status = run(cmd, work, env -> {
             env.put("NOITADROID_TOOLCHAIN", lib);
             env.put("NOITADROID_TOOLCHAIN_DATA", toolchain.getPath());
@@ -237,12 +240,20 @@ public class BuildService extends Service {
             if (f[0].equals("ND-PROGRESS") && f.length >= 3) {
                 int permille = Integer.parseInt(f[1]);
                 progress(f[2], share + permille * (1000 - share) / 1000);
+                String[] fields = line.split(" ");
+                if (fields.length >= 5) {
+                    lastProgress[0] = fields[2] + " " + fields[3] + "/" + fields[4] + " (" + fields[1] + "/1000)";
+                }
             } else if (f[0].equals("ND-ERROR")) {
                 error[0] = line.substring("ND-ERROR ".length());
             }
         });
         if (cancelled) throw new IOException("cancelled");
         if (status != 0) {
+            log.println("build subprocess ended at " + lastProgress[0]);
+            if (status == 137 || status == -9) {
+                log.println("SIGKILL detected; Android may have killed the process under memory pressure");
+            }
             throw new IOException(error[0] != null ? error[0] : getString(R.string.build_exit, status));
         }
         if (NativeBuild.need(this, p) != NativeBuild.Need.NONE) throw new IOException(getString(R.string.build_bad));
@@ -271,10 +282,12 @@ public class BuildService extends Service {
             throws IOException, InterruptedException {
         if (cancelled) throw new IOException("cancelled");
         log.println("$ " + String.join(" ", cmd));
+        long started = SystemClock.elapsedRealtime();
         ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir).redirectErrorStream(true);
         if (env != null) env.set(pb.environment());
         Process p = pb.start();
         process = p;
+        log.println("started pid " + p.pid());
         if (cancelled) p.destroy();
         StringBuilder line = new StringBuilder();
         try (Reader in = new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8)) {
@@ -299,9 +312,18 @@ public class BuildService extends Service {
                 }
             }
         }
+        if (line.length() > 0) {
+            String s = line.toString();
+            log.println(s);
+            try {
+                lines.line(s);
+            } catch (RuntimeException e) {
+                log.println("(unreadable: " + e + ")");
+            }
+        }
         int status = p.waitFor();
         process = null;
-        log.println("exit " + status);
+        log.println("exit " + status + " after " + (SystemClock.elapsedRealtime() - started) / 1000 + "s");
         return status;
     }
 

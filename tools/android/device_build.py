@@ -149,7 +149,15 @@ class ForkPool:
         return results
 
     def imap_unordered(self, fn, items):
-        return iter(self.map(fn, items))
+        """With one worker, analyze inline and yield each result to avoid buffering regsum's large facts in a child."""
+        items = list(items)
+        if self.jobs <= 1:
+            for i, item in enumerate(items, 1):
+                result = fn(item)
+                PROGRESS.update(self.offset + i, self.total or len(items))
+                yield result
+            return
+        yield from self.map(fn, items)
 
 
 def write_if_changed(path: Path, text: str):
